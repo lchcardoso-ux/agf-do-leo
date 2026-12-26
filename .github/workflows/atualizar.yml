@@ -1,0 +1,39 @@
+name: Atualizar e publicar
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule: # horários em UTC; Brasília = UTC menos 3 horas
+    - cron: "42 12 * * 1"      # toda segunda, 9h42
+    - cron: "47 10 15,30 * *"  # dias 15 e 30, 7h47 (em 30/04 também fecha o ano anterior)
+    - cron: "47 10 28 2 *"     # 28 de fevereiro, que não tem dia 30
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: site
+jobs:
+  site:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Buscar dados
+        if: github.event_name != 'push' || hashFiles('dados.js') == ''
+        env:
+          AVISO_URL: ${{ secrets.AVISO_URL }}
+        run: |
+          python3 atualizar.py
+          git config user.name "Atualizador"
+          git config user.email "actions@users.noreply.github.com"
+          git add dados.js
+          git diff --cached --quiet || (git commit -m "Dados atualizados" && git push)
+      - name: Preparar site
+        run: mkdir _site && cp index.html dados.js _site/
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+      - id: deploy
+        uses: actions/deploy-pages@v4
