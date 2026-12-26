@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Atualiza dados.js com preço, P/L, DY, proventos e desdobramentos. Usa só a biblioteca padrão do Python.
+"""Atualiza dados.js com preço, P/L, DY e proventos do Fundamentus. Usa só a biblioteca padrão do Python.
 Uso: python atualizar.py            busca nos sites e grava dados.js
 O GitHub roda este arquivo sozinho (ver .github/workflows/atualizar.yml)."""
 import datetime, html, json, os, re, sys, time, urllib.parse, urllib.request
@@ -8,7 +8,6 @@ from html.parser import HTMLParser
 AQUI = os.path.dirname(os.path.abspath(__file__))
 SAIDA = os.path.join(AQUI, 'dados.js')
 FUND = 'https://www.fundamentus.com.br/'
-DDM = 'https://www.dadosdemercado.com.br/acoes/%s/dividendos'
 HOJE = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=3)).date()
 
 
@@ -79,7 +78,7 @@ def ler_indicadores(h):
             v.setdefault(a.lstrip('?').strip(), b)
     dy = num(v.get('Div. Yield'))
     return {'preco': num(v.get('Cotação')), 'pl': num(v.get('P/L')),
-            'dy': None if dy is None else round(dy / 100, 5), 'data': iso(v.get('Data últ cot'))}
+            'dy': None if dy is None else round(dy / 100, 5), 'data': iso(v.get('Data últ cot')), 'nacoes': num(v.get('Nro. Ações'))}
 
 
 def ler_fundamentus(h):
@@ -92,33 +91,12 @@ def ler_fundamentus(h):
     return r
 
 
-def ler_ddm(h):
-    """Devolve proventos (já ajustados) e desdobramentos/bonificações [data, fator]."""
-    ev, aj = [], []
-    for l in linhas(h):
-        if len(l) < 5 or not iso(l[0]):
-            continue
-        razao = re.fullmatch(r'(\d+):(\d+)', l[2])
-        if razao:
-            a, b = map(int, razao.groups())
-            aj.append([iso(l[0]), 1 + a / b if l[1].startswith('Bonif') else b / a])
-        else:
-            t = {'JCP': 'J', 'Dividendo': 'D', 'Amortização': 'R'}.get(l[1])
-            if t and num(l[2]) is not None:
-                ev.append({'d': iso(l[0]), 't': t, 'v': num(l[2]), **({'p': iso(l[4])} if iso(l[4]) else {})})
-    return ev, aj
-
-
 def ajustar(evs, ajustes):
     for e in evs:
         for d, f in ajustes:
             if e['d'] <= d:
                 e['v'] /= f
     return evs
-
-
-def soma(evs, ano):
-    return sum(e['v'] for e in evs if e['d'][:4] == str(ano))
 
 
 def atualizar_acao(cod, base, reg, ano_fim, fim_novo, pagina):
@@ -132,33 +110,31 @@ def atualizar_acao(cod, base, reg, ano_fim, fim_novo, pagina):
         if not i['preco'] or i['pl'] is None or i['dy'] is None:
             raise ValueError('indicadores não encontrados na página')
         a.update(preco=i['preco'], pl=i['pl'], dy=i['dy'])
+        antes, agora = a.get('nacoes'), i['nacoes']
+        if antes and agora and not .991 < agora / antes < 1.009:
+            avisos.append(f'{cod}: número de ações mudou {agora / antes:.4f} vez(es). Se foi desdobramento, grupamento ou '
+                          'bonificação, acrescente em carteira.json "ajustes": [["data-com", fator]].')
+        a['nacoes'] = agora or antes
         data = i['data']
     except Exception as e:
         avisos.append(f'{cod}: indicadores mantidos ({e})')
     try:
-        ddm, aj = ler_ddm(pagina('ddm', cod))
-        aj = [x for x in aj if x[0] >= '2018-01-01']
         fun = ler_fundamentus(pagina('proventos', cod))
-        if not fun and not ddm:
+        if not fun:
             raise ValueError('nenhum provento encontrado')
-        ajustar(fun, aj)
-        velhos = a.get('eventos') or []
-        ja = {x[0] for x in a.get('ajustes', [])}
-        ajustar(velhos, [x for x in aj if x[0] not in ja])
+        # Desdobramentos: [data-com, fator]. Os já aplicados ficam em dados.js; os novos vêm de carteira.json.
+        feitos = [list(x) for x in a.get('ajustes', [])]
+        novos_aj = [list(x) for x in base.get('ajustes', []) if x[0] not in {y[0] for y in feitos}]
+        ajustar(fun, feitos + novos_aj)
+        velhos = ajustar(a.get('eventos') or [], novos_aj)
         corte = str(ano_fim) if velhos else '2017'
         chaves = {(e['d'], e['t']) for e in fun}
-        novos = fun + [e for e in ddm if (e['d'], e['t']) not in chaves and (velhos or not fun or e['d'] > max(x['d'] for x in fun))]
-        evs = [e for e in velhos if e['d'][:4] <= corte] + [e for e in novos if e['d'][:4] > corte]
+        evs = [e for e in velhos if e['d'][:4] <= corte or (e['d'], e['t']) not in chaves] + [e for e in fun if e['d'][:4] > corte]
         evs.sort(key=lambda e: e['d'], reverse=True)
         for e in evs:
             e['v'] = round(e['v'], 6)
-        dif = [y for y in range(2018 if not velhos else fim_novo, fim_novo + 1)
-               if abs(soma(evs, y) - soma(ddm, y)) > max(.012, .03 * soma(evs, y))]
-        if not velhos:
-            a['divergencia'] = dif
-        elif fim_novo > ano_fim and dif:
-            a['divergencia'] = sorted(set(a.get('divergencia', [])) | set(dif))
-        a.update(eventos=evs, ajustes=aj)
+        a.pop('divergencia', None)
+        a.update(eventos=evs, ajustes=feitos + novos_aj)
     except Exception as e:
         avisos.append(f'{cod}: proventos mantidos ({e})')
     return a, data, avisos
@@ -198,16 +174,14 @@ def mensagem(d):
         c = classificar(a, r, d['anoFim']) if a.get('ativa') else None
         if c:
             g[c[2]].append((-c[1], f"*{cod}* R$ {br(a['preco'])} | teto R$ {br(c[0])} | nota {br(c[1], 1)}"))
-    t = f"*AGF do Leo* {HOJE:%d/%m/%Y}\nRentabilidade mínima: {br(r * 100, 1)}% a.a.\n"
-    for k, tit in (('C', '🟢 COMPRAR'), ('M', '🟡 MONITORAR'), ('N', '🔴 NÃO COMPRAR')):
+    t = f"*BOCA do Leão* {HOJE:%d/%m/%Y}\nRentabilidade mínima: {br(r * 100, 1)}% a.a.\n"
+    for k, tit in (('C', '🟢 ATACA'), ('M', '🟡 VIGIA'), ('N', '🔴 EVITA')):
         t += f'\n{tit}\n' + ('\n'.join(x for _, x in sorted(g[k])) or 'Nenhuma') + '\n'
     return t
 
 
 def pagina_web(tipo, cod):
-    time.sleep(.8)
-    if tipo == 'ddm':
-        return baixar(DDM % cod.lower())
+    time.sleep(1.5)
     return baixar(FUND + (f'detalhes.php?papel={cod}' if tipo == 'detalhes' else f'proventos.php?papel={cod}&tipo=2'), 'iso-8859-1')
 
 
