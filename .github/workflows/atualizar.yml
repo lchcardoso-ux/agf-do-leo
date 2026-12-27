@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
   schedule: # horários em UTC; Brasília = UTC menos 3 horas
     - cron: "52 14 * * *"     # todo dia, 11h52: o GitHub costuma atrasar alguns minutos
+    - cron: "17 18 * * *"     # 15h17: nova tentativa, só se a das 12h falhou
 permissions:
   contents: write
   pages: write
@@ -14,6 +15,7 @@ concurrency:
 jobs:
   site:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
@@ -24,6 +26,7 @@ jobs:
         env:
           AVISO_URL: ${{ secrets.AVISO_URL }}
           AVISO_FREQ: ${{ vars.AVISO_FREQ }}
+          SEGUNDA: ${{ github.event.schedule == '17 18 * * *' }}
         run: |
           python3 atualizar.py
           git config user.name "Atualizador"
