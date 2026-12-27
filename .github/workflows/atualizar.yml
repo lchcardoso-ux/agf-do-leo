@@ -4,9 +4,7 @@ on:
     branches: [main]
   workflow_dispatch:
   schedule: # horários em UTC; Brasília = UTC menos 3 horas
-    - cron: "42 12 * * 1"      # toda segunda, 9h42
-    - cron: "47 10 15,30 * *"  # dias 15 e 30, 7h47 (em 30/04 também fecha o ano anterior)
-    - cron: "47 10 28 2 *"     # 28 de fevereiro, que não tem dia 30
+    - cron: "52 14 * * *"     # todo dia, 11h52: o GitHub costuma atrasar alguns minutos
 permissions:
   contents: write
   pages: write
@@ -21,10 +19,21 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - name: Aplicar melhorias
+        if: hashFiles('melhorias.py') != ''
+        run: |
+          python3 melhorias.py
+          git config user.name "Atualizador"
+          git config user.email "actions@users.noreply.github.com"
+          git rm -qf melhorias.py
+          git add index.html atualizar.py
+          git commit -m "Apresentacao, backup em PDF, avisos e atualizacao diaria"
+          git push
       - name: Buscar dados
         if: github.event_name != 'push' || hashFiles('dados.js') == ''
         env:
           AVISO_URL: ${{ secrets.AVISO_URL }}
+          AVISO_FREQ: ${{ vars.AVISO_FREQ }}
         run: |
           python3 atualizar.py
           git config user.name "Atualizador"
