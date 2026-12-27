@@ -19,16 +19,6 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
-      - name: Aplicar melhorias
-        if: hashFiles('melhorias.py') != ''
-        run: |
-          python3 melhorias.py
-          git config user.name "Atualizador"
-          git config user.email "actions@users.noreply.github.com"
-          git rm -qf melhorias.py
-          git add index.html atualizar.py
-          git commit -m "Apresentacao, backup em PDF, avisos e atualizacao diaria"
-          git push
       - name: Buscar dados
         if: github.event_name != 'push' || hashFiles('dados.js') == ''
         env:
