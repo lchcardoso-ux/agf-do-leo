@@ -212,12 +212,15 @@ def main(pagina=pagina_web):
     with open(SAIDA, 'w', encoding='utf-8') as f:
         f.write('window.DADOS=' + json.dumps(d, ensure_ascii=False, separators=(',', ':')) + ';\n')
     url = os.environ.get('AVISO_URL', '')
-    if url and HOJE.weekday() == 0:
+    # AVISO_FREQ: diaria, semanal (segunda, padrão) ou mensal (dia 1). Rodar à mão sempre envia.
+    freq = (os.environ.get('AVISO_FREQ') or 'semanal').lower()
+    hora = {'diaria': True, 'semanal': HOJE.weekday() == 0, 'mensal': HOJE.day == 1}.get(freq, False)
+    if url and (hora or os.environ.get('GITHUB_EVENT_NAME') == 'workflow_dispatch'):
         try:
             baixar(url.replace('{texto}', urllib.parse.quote(mensagem(d))))
-            print('Mensagem semanal enviada.')
+            print('Mensagem enviada.')
         except Exception as e:
-            print('A mensagem semanal falhou:', type(e).__name__)
+            print('A mensagem falhou:', type(e).__name__)
 
 
 if __name__ == '__main__':
