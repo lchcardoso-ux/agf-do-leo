@@ -11,14 +11,17 @@ FUND = 'https://www.fundamentus.com.br/'
 HOJE = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=3)).date()
 
 
+FALHAS = 0  # falhas seguidas do Fundamentus; na terceira o robô para de insistir
+
+
 def baixar(url, cod='utf-8'):
     erro = None
-    for tentativa in range(3):
+    for tentativa in range(2):
         try:
             req = urllib.request.Request(url, headers={
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/150.0 Safari/537.36',
                 'Accept': 'text/html', 'Accept-Language': 'pt-BR,pt;q=0.9'})
-            with urllib.request.urlopen(req, timeout=40) as r:
+            with urllib.request.urlopen(req, timeout=25) as r:
                 return r.read().decode(cod, 'replace')
         except Exception as e:
             erro = e
@@ -181,8 +184,17 @@ def mensagem(d):
 
 
 def pagina_web(tipo, cod):
-    time.sleep(1.5)
-    return baixar(FUND + (f'detalhes.php?papel={cod}' if tipo == 'detalhes' else f'proventos.php?papel={cod}&tipo=2'), 'iso-8859-1')
+    global FALHAS
+    if FALHAS >= 3:
+        raise ConnectionError('Fundamentus sem resposta; nova tentativa no próximo horário')
+    time.sleep(3)
+    try:
+        t = baixar(FUND + (f'detalhes.php?papel={cod}' if tipo == 'detalhes' else f'proventos.php?papel={cod}&tipo=2'), 'iso-8859-1')
+        FALHAS = 0
+        return t
+    except Exception:
+        FALHAS += 1
+        raise
 
 
 def main(pagina=pagina_web):
@@ -190,6 +202,8 @@ def main(pagina=pagina_web):
     ant = {'acoes': {}, 'anoFim': HOJE.year - 1}
     if os.path.exists(SAIDA):
         ant = json.loads(open(SAIDA, encoding='utf-8').read().split('=', 1)[1].rstrip().rstrip(';'))
+    if ant.get('proventosEm') == HOJE.isoformat() and os.environ.get('SEGUNDA') == 'true':
+        return print('Já atualizado hoje.')
     # O ano anterior entra na média a partir de 30 de abril.
     fechado = HOJE.year - 1 if (HOJE.month, HOJE.day) >= (4, 30) else HOJE.year - 2
     fim = ant['anoFim']
